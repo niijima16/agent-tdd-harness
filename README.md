@@ -45,7 +45,9 @@ install.sh           既存プロジェクトへの導入スクリプト
 ## 必要なもの
 
 - Claude Code CLI（`claude -p` が動くこと。`--agent` / `--effort` / `--json-schema` / `--max-budget-usd` を使います）
-- Python 3.9 以上（標準ライブラリのみ）
+- Python 3.14 以上（標準ライブラリのみ。`python3.14` コマンドで起動します）
+  - 古い Python で起動すると、フックは終了コード 2 で書き込みを止めます（ガードが素通りにならないように）
+  - フックのコマンドは `python3.14 ... || exit 2` です。python3.14 が見つからない場合やフックが例外で落ちた場合も、止める側に倒れます
 - git（作業ツリーの差分取得に使います）
 - テストランナーなど、プロジェクトの機械チェックに使うツール
 
@@ -72,10 +74,20 @@ bash install.sh /path/to/your-project   # claude-config/ は導入先の .claude
 "paths": {
   "src":   ["src/"],          // 実装担当が書けるディレクトリ
   "tests": ["tests/"],        // テスト作成担当だけが書ける。承認後は凍結
-  "frozen_extra": ["pytest.ini"]  // テスト設定など、テストと一緒に凍結したいファイル
+  "frozen_extra": ["pytest.ini"],  // テスト設定など、テストと一緒に凍結したいファイル
+  "frozen_names": ["conftest.py"], // 場所を問わず凍結するファイル名（src/ に置かれても検知）
+  "frozen_sections": {             // ファイルの一部だけ凍結（依存の追加などは自由にできる）
+    "pyproject.toml": ["tool.pytest"], "setup.cfg": ["tool:pytest"], "tox.ini": ["pytest"]
+  }
 },
 "checks": {
-  "test":      {"cmd": "pytest -q", "no_tests_exit_codes": [5]},
+  "test": {
+    "cmd": "pytest -q", "no_tests_exit_codes": [5],
+    "report": {"junit_arg": "--junitxml={path} -o junit_family=xunit2"},  // 結果の裏取り用。空なら終了コードだけで判定
+    "expect_from_python_ast": true,  // 凍結テストを構文解析し、全件が実行されたかを確かめる（Python のみ）
+    "allow_skips": false             // skip / xfail を失敗扱いにする
+  },
+  "cheat_patterns": ["\\bos\\._exit\\b", "..."],  // 実装コードの追加行に現れたら失敗にする書き方。空なら無効
   "typecheck": {"cmd": "mypy src"},
   "lint":      {"cmd": "ruff check ."},
   "build":     {"cmd": ""},           // 空ならスキップ
@@ -84,30 +96,30 @@ bash install.sh /path/to/your-project   # claude-config/ は導入先の .claude
 }
 ```
 
-設定後、`python3 harness/checks.py all` で機械チェックが動くことを確認してください。
+設定後、`python3.14 harness/checks.py all` で機械チェックが動くことを確認してください。
 
 ## 使い方
 
 ```bash
 # 1. 要件を書く（requirements/example.md を参考に）
 # 2. 分解・計画（Opus）→ 端末で承認
-python3 harness/controller.py plan requirements/xxx.md
+python3.14 harness/controller.py plan requirements/xxx.md
 
 # 3. 実行。テスト承認とマージ承認のところで止まって聞かれる
-python3 harness/controller.py run
+python3.14 harness/controller.py run
 
 # 状態・費用の確認
-python3 harness/controller.py status
-python3 harness/controller.py report
+python3.14 harness/controller.py status
+python3.14 harness/controller.py report
 ```
 
 端末以外（CI など）で動かした場合、承認が必要な所で停止します。次のコマンドで承認・却下して `run` し直します。
 
 ```bash
-python3 harness/controller.py approve plan
-python3 harness/controller.py approve tests T1
-python3 harness/controller.py reject tests T1 "異常系が足りない"
-python3 harness/controller.py approve merge T1
+python3.14 harness/controller.py approve plan
+python3.14 harness/controller.py approve tests T1
+python3.14 harness/controller.py reject tests T1 "異常系が足りない"
+python3.14 harness/controller.py approve merge T1
 ```
 
 ## 1 タスクの流れ
@@ -139,9 +151,9 @@ python3 harness/controller.py approve merge T1
 停止したタスクは、原因を確認して再開します。
 
 ```bash
-python3 harness/controller.py unblock T1 --answers answers.md        # 調査の質問に回答して再開
-python3 harness/controller.py unblock T1 --to tests                  # テストを作り直す
-python3 harness/controller.py unblock T1 --to implement --feedback "〇〇の方針で"
+python3.14 harness/controller.py unblock T1 --answers answers.md        # 調査の質問に回答して再開
+python3.14 harness/controller.py unblock T1 --to tests                  # テストを作り直す
+python3.14 harness/controller.py unblock T1 --to implement --feedback "〇〇の方針で"
 ```
 
 ## 対話セッションで使う場合
@@ -168,9 +180,28 @@ python3 harness/controller.py unblock T1 --to implement --feedback "〇〇の方
 ## 注意点
 
 - **シェル経由の書き込み制限はヒューリスティックです。** 最終的な防御線は機械チェックの改変検知と変更範囲チェックです
+- **テストの終了コードは信用しません。** テスト対象のコードはテストランナーと同じプロセスで動くため、`os._exit(0)` などで
+  「テストを走らせずに成功」を装えます。ゲートでは毎回ランダムな場所に JUnit レポートを書かせ、凍結したテストが全件実行され
+  失敗・エラー・skip が 0 件であることを確かめます。テストの前には `__pycache__` を消し、偽のバイトコードが使われないようにします
+- それでも、レポートを意図的に偽造するようなコードまでは機械では防ぎきれません。`cheat_patterns` とレビュー担当で拾います
+- `frozen_names` / `frozen_sections` を入れる前に承認したテストは、従来どおり tests/ だけを改変検知します（ゲートの出力に注意が出ます）。
+  テストを承認し直すと新しい検知対象に切り替わります
+- 実装対象が pytest プラグインなど、実装コードで pytest を import するのが正当なプロジェクトでは `cheat_patterns` を調整してください
 - 制御層は `--permission-mode acceptEdits` と、Bash を使う担当には `--allowedTools Bash` を付けて Claude Code を起動します。
   Docker Compose などのコンテナ内で動かし、本番の認証情報を置かないでください
 - `.harness/` は git 管理外にしてください（`install.sh` は自動で .gitignore に追加します）
 - 各タスクの差分は、タスク開始時の作業ツリー全体のスナップショット（git の tree）と比較します。HEAD やインデックスには触れません
 - `git.auto_commit` を true にすると、マージ承認時に制御層がコミットします（エージェントはコミットできません）
 - `--effort xhigh` が使えないモデルでは、`roles.orchestrator.plan_effort` を high にしてください
+
+## ハーネス本体の開発ルール
+
+`harness/` の Python コードは Python 3.14 を前提に、注釈を PEP 649 / PEP 749 の遅延評価のルールで書きます。
+
+- `from __future__ import annotations` は書かない（3.14 では不要。PEP 749 で将来非推奨になる予定）
+- 前方参照も引用符で囲まずに書く（`def f() -> Node:` のように、後で定義するクラスもそのまま書ける）
+- 型は組み込みのジェネリクスと `|` で書く（`list[str]`、`dict[str, int]`、`Path | None`）。`typing.List` / `Optional` は使わない
+- 実行時に注釈を読む必要があるときは `__annotations__` を直接触らず、`annotationlib.get_annotations()` を使う
+- 外部ライブラリには依存しない（標準ライブラリのみ）
+
+このルールは導入先プロジェクトのコードには適用しません（導入先のルールはそのプロジェクトの CLAUDE.md などで決めます）。

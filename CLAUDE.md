@@ -1,11 +1,11 @@
 # このリポジトリのルール（TDD ハーネス）
 
 このリポジトリは TDD マルチエージェント・ハーネスで開発します。通常は端末で
-`python3 harness/controller.py` を使い、制御層がエージェントを順に起動します。
+`python3.14 harness/controller.py` を使い、制御層がエージェントを順に起動します。
 
 ## 原則
 - 流れはコードが決める。フェーズの順番・差し戻し・昇格・停止は harness/controller.py が持つ
-- 合否は機械チェックが決める。`python3 harness/checks.py` の終了コード以外で合格扱いにしない
+- 合否は機械チェックが決める。`python3.14 harness/checks.py` の終了コード以外で合格扱いにしない
 - 判断はオーケストレーター、作業は担当エージェント
 - テストは仕様。承認後のテストは実装担当が変更してはいけない
 - harness/、.claude/、claude-config/、.harness/、CLAUDE.md はエージェントが変更しない

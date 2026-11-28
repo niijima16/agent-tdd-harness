@@ -16,7 +16,23 @@
     "notes": [
       "notes/"
     ],
-    "frozen_extra": [],
+    "frozen_extra": [
+      "pytest.ini"
+    ],
+    "frozen_names": [
+      "conftest.py"
+    ],
+    "frozen_sections": {
+      "pyproject.toml": [
+        "tool.pytest"
+      ],
+      "setup.cfg": [
+        "tool:pytest"
+      ],
+      "tox.ini": [
+        "pytest"
+      ]
+    },
     "harness_internal": [
       "harness/",
       ".claude/",
@@ -33,7 +49,12 @@
       "timeout": 900,
       "no_tests_exit_codes": [
         5
-      ]
+      ],
+      "report": {
+        "junit_arg": "--junitxml={path} -o junit_family=xunit2"
+      },
+      "expect_from_python_ast": true,
+      "allow_skips": false
     },
     "typecheck": {
       "cmd": "",
@@ -54,7 +75,15 @@
     "coverage": {
       "cmd": "",
       "timeout": 900
-    }
+    },
+    "cheat_patterns": [
+      "\\bos\\._exit\\b",
+      "^\\s*(import|from)\\s+_?pytest\\b",
+      "\\b_pytest\\b",
+      "PYTEST_",
+      "(?i)junit",
+      "sys\\.modules[^\\n]{0,20}pytest"
+    ]
   },
   "roles": {
     "orchestrator": {

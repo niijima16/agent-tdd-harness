@@ -1,18 +1,17 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.14
 """制御層: TDD ハーネスのフェーズ遷移・合否判定・昇格・停止をコードで決める。
 
 LLM（Claude Code のエージェント）は各フェーズの作業と判断だけを担当し、
 「次に何をするか」「合格したか」はこのファイルと checks.py が決める。
 
 使い方（プロジェクトのルートで）:
-    python3 harness/controller.py plan requirements/xxx.md   # 分解・計画（Opus）→ 人が承認
-    python3 harness/controller.py run                        # 承認済み計画のタスクを順に実行
-    python3 harness/controller.py status                     # 状態の一覧
-    python3 harness/controller.py approve tests T1           # 端末外で承認する場合
-    python3 harness/controller.py unblock T1 --to implement  # 停止したタスクを再開
-    python3 harness/controller.py report                     # 担当・モデル別のコストと試行回数
+    python3.14 harness/controller.py plan requirements/xxx.md   # 分解・計画（Opus）→ 人が承認
+    python3.14 harness/controller.py run                        # 承認済み計画のタスクを順に実行
+    python3.14 harness/controller.py status                     # 状態の一覧
+    python3.14 harness/controller.py approve tests T1           # 端末外で承認する場合
+    python3.14 harness/controller.py unblock T1 --to implement  # 停止したタスクを再開
+    python3.14 harness/controller.py report                     # 担当・モデル別のコストと試行回数
 """
-from __future__ import annotations
 
 import argparse
 import json
@@ -22,7 +21,6 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import checks as ck  # noqa: E402
@@ -166,7 +164,7 @@ def interactive() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def ask_yes_no(question: str) -> Optional[bool]:
+def ask_yes_no(question: str) -> bool | None:
     """端末なら y/n を聞く。端末でなければ None（承認待ちで停止）。"""
     if not interactive():
         return None
@@ -180,8 +178,8 @@ def ask_yes_no(question: str) -> Optional[bool]:
 
 # ============================================================ Claude 呼び出し
 
-def call_agent(cfg: dict, *, agent: str, prompt: str, schema: dict, st: Optional[dict],
-               model: Optional[str] = None, effort: Optional[str] = None, phase: str = "") -> dict:
+def call_agent(cfg: dict, *, agent: str, prompt: str, schema: dict, st: dict | None,
+               model: str | None = None, effort: str | None = None, phase: str = "") -> dict:
     """claude -p で 1 回エージェントを動かし、構造化出力を返す。
 
     返り値: {"ok": bool, "out": dict|None, "text": str, "cost": float}
@@ -294,12 +292,12 @@ def cmd_plan(args) -> None:
     if ans:
         approve_plan()
     elif ans is None:
-        say("承認待ちです。内容を確認して `python3 harness/controller.py approve plan` を実行してください。")
+        say("承認待ちです。内容を確認して `python3.14 harness/controller.py approve plan` を実行してください。")
     else:
         say("却下しました。要件ファイルを直して plan をやり直してください。")
 
 
-def validate_plan(cfg: dict, plan: dict) -> List[str]:
+def validate_plan(cfg: dict, plan: dict) -> list[str]:
     probs = []
     ids = [t["id"] for t in plan["tasks"]]
     if not ids:
@@ -315,8 +313,11 @@ def validate_plan(cfg: dict, plan: dict) -> List[str]:
             if d not in ids:
                 probs.append(f"{t['id']}: 依存先 {d} が存在しません")
         for pth in t["target_paths"]:
-            if hc.matches(pth, cfg["paths"]["harness_internal"]) or hc.matches(pth, hc.frozen_paths(cfg)):
+            if hc.matches(pth, cfg["paths"]["harness_internal"]) or hc.is_frozen(pth, cfg):
                 probs.append(f"{t['id']}: 対象パス {pth} はテストまたはハーネス本体です")
+            elif pth.rstrip("/").split("/")[-1] in hc.frozen_sections(cfg):
+                say(f"  注意: {t['id']} の対象パス {pth} にはテスト設定が含まれます。"
+                    f"テスト設定のセクションは凍結されており、変更すると改変検知で停止します")
     return probs
 
 
@@ -344,7 +345,7 @@ def approve_plan() -> None:
             save_task({"id": t["id"], "task": t, "phase": "investigate", "status": "pending",
                        "cost_usd": 0.0, "rung": None, "attempts": 0, "same_error": 0, "last_sig": "",
                        "review_round": 0, "feedback": "", "history": []})
-    say("計画を承認しました。`python3 harness/controller.py run` で実行できます。")
+    say("計画を承認しました。`python3.14 harness/controller.py run` で実行できます。")
 
 
 # ============================================================ 各フェーズ
@@ -371,7 +372,7 @@ def section(title: str, body: str) -> str:
     return f"# {title}\n{body}" if body else ""
 
 
-def gate_scope(cfg: dict, st: dict) -> List[str]:
+def gate_scope(cfg: dict, st: dict) -> list[str]:
     return hc.gate_scope(cfg, st["scope"])
 
 

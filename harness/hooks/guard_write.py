@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.14
 """PreToolUse フック: Edit / Write / MultiEdit / NotebookEdit の書き込み先を役割ごとに制限する。
 
 役割は stdin の agent_type（--agent 実行時やサブエージェント内で付く）か、
@@ -7,7 +7,6 @@
 
 拒否するときは終了コード 2 で終了し、理由を stderr に出す（Claude にそのまま伝わる）。
 """
-from __future__ import annotations
 
 import json
 import os
@@ -46,6 +45,11 @@ def main() -> None:
 
     if hc.matches(rel, cfg["paths"].get("harness_internal", [])):
         deny(f"{rel} はハーネス本体です。エージェントは変更できません")
+
+    name = rel.split("/")[-1]
+    if name in hc.frozen_names(cfg) and role != "test-writer":
+        deny(f"{rel} は凍結対象のファイル名（{name}）です。置くだけでテストの動きを変えられるため、"
+             f"テスト作成担当以外は作成・変更できません")
 
     writable = hc.role_writable(cfg, role)
     if writable is None:

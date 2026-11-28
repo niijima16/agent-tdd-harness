@@ -1,11 +1,10 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.14
 """PreToolUse フック: Bash 経由の書き込みを役割ごとに制限する（ヒューリスティック）。
 
 シェル経由の書き込みをすべて見抜くことはできない。最終的な防御線は
 機械チェックの「テスト改変検知」と「変更範囲チェック」で、このフックは
 早い段階で止めてエージェントに方針を伝えるためのもの。
 """
-from __future__ import annotations
 
 import json
 import os
@@ -80,6 +79,8 @@ def main() -> None:
 
     protected = [p for p in hc.frozen_paths(cfg) + cfg["paths"].get("src", []) + cfg["paths"].get("notes", [])
                  if not hc.matches(p if p.endswith("/") else p, writable)]
+    if role != "test-writer":
+        protected += hc.frozen_names(cfg)
     hit = mentions(stripped, protected)
     if hit:
         deny(f"役割 '{role}' は {', '.join(hit)} を変更できません。書き込み可能: {', '.join(writable)}")
