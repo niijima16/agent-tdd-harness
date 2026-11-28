@@ -1,0 +1,156 @@
+{
+  "claude": {
+    "bin": "claude",
+    "permission_mode": "acceptEdits",
+    "max_turns": 80,
+    "timeout_sec": 1800,
+    "extra_args": []
+  },
+  "paths": {
+    "src": [
+      "src/"
+    ],
+    "tests": [
+      "tests/"
+    ],
+    "notes": [
+      "notes/"
+    ],
+    "frozen_extra": [],
+    "harness_internal": [
+      "harness/",
+      ".claude/",
+      "claude-config/",
+      ".harness/",
+      "CLAUDE.md",
+      "setup.sh",
+      "install.sh"
+    ]
+  },
+  "checks": {
+    "test": {
+      "cmd": "pytest -q",
+      "timeout": 900,
+      "no_tests_exit_codes": [
+        5
+      ]
+    },
+    "typecheck": {
+      "cmd": "",
+      "timeout": 600
+    },
+    "lint": {
+      "cmd": "",
+      "timeout": 600
+    },
+    "build": {
+      "cmd": "",
+      "timeout": 900
+    },
+    "security": {
+      "cmd": "",
+      "timeout": 900
+    },
+    "coverage": {
+      "cmd": "",
+      "timeout": 900
+    }
+  },
+  "roles": {
+    "orchestrator": {
+      "model": "opus",
+      "effort": "high",
+      "plan_effort": "xhigh",
+      "writable": [],
+      "bash": false
+    },
+    "investigator": {
+      "model": "sonnet",
+      "effort": "high",
+      "writable": [
+        "@notes"
+      ],
+      "bash": true
+    },
+    "test-writer": {
+      "model": "sonnet",
+      "effort": "high",
+      "writable": [
+        "@tests"
+      ],
+      "bash": true
+    },
+    "implementer": {
+      "model": "sonnet",
+      "effort": "medium",
+      "writable": [
+        "@src"
+      ],
+      "bash": true
+    },
+    "implementer-lite": {
+      "model": "haiku",
+      "effort": "low",
+      "writable": [
+        "@src"
+      ],
+      "bash": true
+    },
+    "reviewer": {
+      "model": "opus",
+      "effort": "high",
+      "writable": [],
+      "bash": false
+    },
+    "scribe": {
+      "model": "haiku",
+      "effort": "low",
+      "writable": [
+        "@notes"
+      ],
+      "bash": false
+    }
+  },
+  "escalation": {
+    "ladder": [
+      {
+        "agent": "implementer-lite",
+        "model": "haiku",
+        "effort": "low",
+        "attempts": 2
+      },
+      {
+        "agent": "implementer",
+        "model": "sonnet",
+        "effort": "medium",
+        "attempts": 3
+      },
+      {
+        "agent": "implementer",
+        "model": "sonnet",
+        "effort": "high",
+        "attempts": 1
+      }
+    ],
+    "start_by_difficulty": {
+      "simple": 0,
+      "normal": 1,
+      "hard": 2
+    },
+    "same_error_limit": 3,
+    "max_review_rounds": 2,
+    "refactor_attempts": 2
+  },
+  "review": {
+    "low_risk_paths": [],
+    "low_risk_model": "sonnet",
+    "low_risk_effort": "high"
+  },
+  "budget": {
+    "task_usd": 15.0
+  },
+  "git": {
+    "auto_commit": false
+  },
+  "unknown_role_policy": "deny"
+}

@@ -1,0 +1,176 @@
+# harness-1st: 汎用 TDD マルチエージェント・ハーネス（Claude Code 用）
+
+設計書「汎用 TDD マルチエージェント・ハーネス設計」をそのまま実装したものです。
+
+- **流れはコードが決める**: `harness/controller.py`（制御層）がフェーズ遷移・差し戻し・モデル昇格・停止を決める
+- **合否は機械チェックが決める**: `harness/checks.py` の結果だけで判定する。LLM の自己申告やレビューの OK は使わない
+- **判断はオーケストレーター、作業は担当エージェント**: 各担当は `.claude/agents/` のサブエージェント定義で、モデルと effort が別々
+- **テストは仕様**: 人が承認したテストは凍結され、実装担当は変更できない（フック + 改変検知）
+
+## 構成
+
+```
+claude-config/       .claude/ に配置する中身（setup.sh / install.sh がコピーする）
+  agents/            担当エージェント 7 種（model / effort / tools を個別に指定）
+  commands/          /harness-check, /harness-status（対話セッション用）
+  settings.json      書き込み制限フック（PreToolUse）
+harness/
+  config.json        パス・機械チェックのコマンド・担当ごとのモデル・昇格ルール・予算
+  controller.py      制御層（ステートマシン）
+  checks.py          機械チェック（必須ゲート）
+  hcommon.py         共通処理
+  hooks/             guard_write.py（ファイル書き込み）/ guard_bash.py（シェル経由の変更）
+notes/               調査メモと判断記録（エージェントが書く）
+requirements/        要件ファイル（人が書く）
+CLAUDE.md            Claude Code が読むプロジェクトのルール
+setup.sh             このフォルダで開発するとき、claude-config/ を .claude/ に配置する
+install.sh           既存プロジェクトへの導入スクリプト
+.harness/            実行状態・ログ・差分（自動生成、git 管理外）
+```
+
+## 担当とモデル
+
+| 担当 | モデル | effort | 書き込み範囲 | 役割 |
+| --- | --- | --- | --- | --- |
+| orchestrator | Opus | high（計画時 xhigh） | なし | 分解・難易度判定・行き詰まりの分析 |
+| investigator | Sonnet | high | notes/ | 既存コード・影響範囲の調査 |
+| test-writer | Sonnet | high | tests/ | テスト作成と Red の確認 |
+| implementer | Sonnet | medium | src/（対象パス内） | 実装・リファクタ |
+| implementer-lite | Haiku | low | src/（対象パス内） | simple タスクの実装 |
+| reviewer | Opus | high | なし | 機械チェック後の差分レビュー |
+| scribe | Haiku | low | notes/ | 要約・判断記録 |
+
+モデルと effort は `harness/config.json` の `roles` と `escalation.ladder` で変えられます（制御層が `--model` / `--effort` で渡すので、そちらが優先されます）。
+
+## 必要なもの
+
+- Claude Code CLI（`claude -p` が動くこと。`--agent` / `--effort` / `--json-schema` / `--max-budget-usd` を使います）
+- Python 3.9 以上（標準ライブラリのみ）
+- git（作業ツリーの差分取得に使います）
+- テストランナーなど、プロジェクトの機械チェックに使うツール
+
+## セットアップ
+
+このフォルダで直接開発する場合:
+
+```bash
+cd harness-1st
+bash setup.sh                 # claude-config/ → .claude/ に配置
+mkdir -p src tests
+git init && git add -A && git commit -m "harness"
+```
+
+既存プロジェクトに入れる場合:
+
+```bash
+bash install.sh /path/to/your-project   # claude-config/ は導入先の .claude/ に入る
+```
+
+どちらの場合も、最初に `harness/config.json` をプロジェクトに合わせます。
+
+```jsonc
+"paths": {
+  "src":   ["src/"],          // 実装担当が書けるディレクトリ
+  "tests": ["tests/"],        // テスト作成担当だけが書ける。承認後は凍結
+  "frozen_extra": ["pytest.ini"]  // テスト設定など、テストと一緒に凍結したいファイル
+},
+"checks": {
+  "test":      {"cmd": "pytest -q", "no_tests_exit_codes": [5]},
+  "typecheck": {"cmd": "mypy src"},
+  "lint":      {"cmd": "ruff check ."},
+  "build":     {"cmd": ""},           // 空ならスキップ
+  "security":  {"cmd": "bandit -r src -q"},
+  "coverage":  {"cmd": "pytest --cov=src -q | tail -1"}  // 出力の最後の数値を % として読む
+}
+```
+
+設定後、`python3 harness/checks.py all` で機械チェックが動くことを確認してください。
+
+## 使い方
+
+```bash
+# 1. 要件を書く（requirements/example.md を参考に）
+# 2. 分解・計画（Opus）→ 端末で承認
+python3 harness/controller.py plan requirements/xxx.md
+
+# 3. 実行。テスト承認とマージ承認のところで止まって聞かれる
+python3 harness/controller.py run
+
+# 状態・費用の確認
+python3 harness/controller.py status
+python3 harness/controller.py report
+```
+
+端末以外（CI など）で動かした場合、承認が必要な所で停止します。次のコマンドで承認・却下して `run` し直します。
+
+```bash
+python3 harness/controller.py approve plan
+python3 harness/controller.py approve tests T1
+python3 harness/controller.py reject tests T1 "異常系が足りない"
+python3 harness/controller.py approve merge T1
+```
+
+## 1 タスクの流れ
+
+| # | フェーズ | 人 | 担当 | 出口の機械チェック |
+| --- | --- | --- | --- | --- |
+| 1 | 計画 `plan` | 承認 | orchestrator | 全タスクに受け入れ基準・対象パスがあるか、依存先が存在するか |
+| 2 | 調査 | 質問に回答 | investigator | — |
+| 3 | テスト作成（Red） | — | test-writer | 既存テストが事前に通る / テスト以外を変えていない / 新テストが失敗する |
+| 4 | テスト承認 | **承認（仕様確定）** | — | 承認時点で tests/ を凍結 |
+| 5 | 実装（Green） | — | implementer-lite → implementer | テスト・型・lint・ビルド・改変検知・変更範囲 |
+| 6 | リファクタ | — | implementer | 5 と同じ + カバレッジが下がらない |
+| 7 | レビュー | — | reviewer | blocker / major があれば 5 に差し戻し |
+| 8 | マージ判断 | **承認** | scribe（要約） | 5 と同じ + セキュリティ |
+| 9 | 記録 | — | scribe | — |
+
+## 昇格と停止条件
+
+`harness/config.json` の `escalation` で変えられます。
+
+- 実装は難易度に応じた段から始まる（simple → Haiku / low、normal → Sonnet / medium、hard → Sonnet / high）
+- 各段で決めた回数失敗するか、同じエラーが 3 回続いたら次の段へ昇格
+- 最上段でも失敗したら、オーケストレーターが原因を分析して停止（人に提案を出す）
+- 実装担当が承認済みテストを変更したら即停止
+- 実装担当が「テストが誤っている」と報告したら停止（実装担当には直させない）
+- レビューの差し戻しが 2 回を超えたら、オーケストレーターが分析して停止
+- タスクごとの予算（`budget.task_usd`）を超えたら停止
+
+停止したタスクは、原因を確認して再開します。
+
+```bash
+python3 harness/controller.py unblock T1 --answers answers.md        # 調査の質問に回答して再開
+python3 harness/controller.py unblock T1 --to tests                  # テストを作り直す
+python3 harness/controller.py unblock T1 --to implement --feedback "〇〇の方針で"
+```
+
+## 対話セッションで使う場合
+
+このフォルダで `claude` を起動して人が作業するときも、サブエージェント（implementer など）を呼べば
+同じ書き込み制限が掛かります（フックは `agent_type` で担当を判別します）。
+
+- `/harness-check` 機械チェックを実行して要約
+- `/harness-status` タスクの状態と費用
+
+人のメインセッション自体には制限を掛けていません。
+
+## 案件ごとの差し替え
+
+骨格はそのままに、`config.json` とテスト作成の指示を差し替えます。
+
+| 案件 | テストの作り方 | 追加する機械チェック |
+| --- | --- | --- |
+| 新規開発 | 受け入れ基準から作る | API 契約テスト、E2E |
+| 機能追加 | 受け入れ基準 + 影響範囲の回帰テスト | 影響範囲の既存テスト全件 |
+| リファクタ | 原則作らない（既存テストが仕様） | 公開インターフェースの差分検知 |
+| モダナイ | 既存挙動を記録する特性テスト | 新旧の出力差分の比較 |
+
+## 注意点
+
+- **シェル経由の書き込み制限はヒューリスティックです。** 最終的な防御線は機械チェックの改変検知と変更範囲チェックです
+- 制御層は `--permission-mode acceptEdits` と、Bash を使う担当には `--allowedTools Bash` を付けて Claude Code を起動します。
+  Docker Compose などのコンテナ内で動かし、本番の認証情報を置かないでください
+- `.harness/` は git 管理外にしてください（`install.sh` は自動で .gitignore に追加します）
+- 各タスクの差分は、タスク開始時の作業ツリー全体のスナップショット（git の tree）と比較します。HEAD やインデックスには触れません
+- `git.auto_commit` を true にすると、マージ承認時に制御層がコミットします（エージェントはコミットできません）
+- `--effort xhigh` が使えないモデルでは、`roles.orchestrator.plan_effort` を high にしてください
