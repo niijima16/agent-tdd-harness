@@ -68,6 +68,8 @@ git init && git add -A && git commit -m "harness"
 bash install.sh /path/to/your-project   # claude-config/ は導入先の .claude/ に入る
 ```
 
+詳しい手順は「既存プロジェクトへの導入手順」を参照してください。
+
 どちらの場合も、最初に `harness/config.json` をプロジェクトに合わせます。
 
 ```jsonc
@@ -97,6 +99,73 @@ bash install.sh /path/to/your-project   # claude-config/ は導入先の .claude
 ```
 
 設定後、`python3.14 harness/checks.py all` で機械チェックが動くことを確認してください。
+
+## 既存プロジェクトへの導入手順
+
+初めて入れるときは、小さな要件 1 つを作業ブランチで試してから本格的に使うのがおすすめです。
+
+### 0. 前提
+
+- `python3.14` と Claude Code CLI（`claude`）が入っていること（導入先プロジェクト自体の Python は 3.14 でなくてよい）
+- 導入先が git 管理されていて、作業ツリーがきれいなこと（変更範囲の判定に git の差分を使うため）
+- 作業ブランチを切っておく: `git switch -c try-harness`
+
+python3.14 が無い状態で `.claude/settings.json` のフックを入れると、フックが止める側に倒れ、人の編集も含めてすべての書き込みが止まります。先に python3.14 を入れてください。
+
+### 1. ハーネスを入れる
+
+```bash
+cd harness-1st
+bash install.sh /path/to/your-project
+```
+
+- `harness/`、`.claude/`（中身は `claude-config/`）、`CLAUDE.md` がコピーされ、`.gitignore` に `.harness/` が追加されます
+- 同じ名前のファイルが既にあると上書きせず、`*.harness` として横に置きます。
+  特に `.claude/settings.json.harness` ができた場合は、フックの設定を必ず手で統合してください（フックが無いと書き込み制限が効きません）
+
+### 2. `harness/config.json` をプロジェクトに合わせる
+
+| 項目 | 合わせる内容 |
+| --- | --- |
+| `paths.src` / `paths.tests` | 実装とテストの実際のディレクトリ（例: `app/`、`tests/unit/`） |
+| `checks.test.cmd` | 普段テストを流しているコマンド |
+| `checks.typecheck` / `lint` / `build` | 使っていないものは `cmd` を空にするとスキップ |
+
+Python 以外のプロジェクト（JS/TS など）では、次も変えます。
+
+- `checks.test.report.junit_arg` を、そのテストツールの JUnit 出力の指定に変える（jest なら jest-junit など）
+- `checks.test.expect_from_python_ast` を `false` にする
+- `checks.cheat_patterns`、`paths.frozen_names`、`paths.frozen_sections` をその言語に合うものに差し替える
+
+### 3. 機械チェックが通ることを確認する
+
+```bash
+cd /path/to/your-project
+python3.14 harness/checks.py all
+```
+
+既存のテストが全部通る状態にしておきます。最初から落ちるテストがあると、失敗の原因がタスクなのか元からなのか区別できません。
+
+### 4. 小さな要件で 1 周回す
+
+`requirements/example.md` を参考に、半日で終わる程度の要件を書いて回します。
+テスト承認で止まったら、テストの中身（受け入れ基準を満たしているか、異常系があるか）をここでしっかり確認します。
+
+```bash
+python3.14 harness/controller.py plan requirements/xxx.md
+python3.14 harness/controller.py run
+python3.14 harness/controller.py report   # 費用と試行回数
+```
+
+### 5. 定着させる
+
+うまく回ったら `harness/`、`.claude/`、`CLAUDE.md` を導入先にコミットします。`.harness/`（実行中の状態）は git の管理外のままにします。
+
+### 制限: テストをコンテナ内で実行する構成
+
+`checks.test.cmd` を `docker compose run --rm app pytest -q` のようにテストをコンテナ内で動かす構成には、現在対応していません。
+テストのレポートをホスト側の一時フォルダ（プロジェクトの外）に書かせているため、コンテナからは書けず、
+ゲートが毎回「テストレポートが書かれていません」で失敗します。当面はテストをホスト側（venv など）で実行してください。
 
 ## 使い方
 
